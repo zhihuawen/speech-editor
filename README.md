@@ -12,6 +12,11 @@ Speak reads the selection, or the whole pane when nothing is selected, in senten
 audio starts after the first chunk instead of after the whole text. Save WAV runs the same
 synthesis but writes the speech to a file instead of playing it.
 
+Open Video does for a whole ebook what Copy Screen does for one screenful: record yourself paging
+through the book with the macOS screen recorder (⇧⌘5), open the recording, and the app finds every
+page in it, recognizes the text and adds the pages to the pane one after another, ready to be read
+aloud or saved as a WAV.
+
 ## Requirements
 
 - JDK 17 or newer to build (Gradle picks JDK 21 via the toolchain setting in `build.gradle.kts`).
@@ -19,9 +24,9 @@ synthesis but writes the speech to a file instead of playing it.
   to install it with `curl -fsSL https://ollama.com/install.sh | sh`. The `phonon` model is pulled
   on first use.
 - For Chinese, nothing extra: `say` and its Mandarin voice Tingting come with macOS.
-- macOS with the Xcode Command Line Tools (`xcode-select --install`). The build compiles two tiny
-  Swift helpers (`src/main/swift/ocr.swift` for text recognition, `hotkey.swift` for the system-wide
-  shortcut) with `swiftc` and bundles them into the jar. On other platforms the build still produces
+- macOS with the Xcode Command Line Tools (`xcode-select --install`). The build compiles three tiny
+  Swift helpers (`src/main/swift/ocr.swift` for text recognition, `pages.swift` for finding the
+  pages in a screen recording, `hotkey.swift` for the system-wide shortcut) with `swiftc` and bundles them into the jar. On other platforms the build still produces
   the jar, but Copy Screen reports that the helper is missing and there is no shortcut.
 
 ## Build
@@ -55,6 +60,7 @@ voice and speed; the row below it holds the actions.
 | Language | English or Chinese. English is read by ollama `phonon`, Chinese by the macOS `say` command. The voice list changes with the language, and each language remembers the voice you last picked |
 | Copy Screen | Press Copy Screen (Cmd-R). The window hides and the crosshair appears. Drag a rectangle over the text, or press Space and click a window. Esc cancels. The recognized text is added to the end of the pane as a new paragraph. Nothing is spoken yet, and playback that is already running keeps going |
 | ⇧⌘2 anywhere | Press Shift-Cmd-2 in any app, without switching to Screen Speaker: the same capture starts, and the text lands at the end of the pane while the app you were in stays in front, so several captures can be collected while reading. Speech > Copy Screen Shortcut changes the key: ⇧⌘2, ⌥⌘R, ⌃⌥⌘R, ⌃⌥Space, Other… for any combination, or None. The change applies at once and is remembered. If a key cannot be registered (another app owns it, or the helper is missing) the status bar says so and Copy Screen still works from the window |
+| Open Video | Open Video… (Cmd-O, also in the File menu) asks for a screen recording (.mov, .mp4, .m4v) of an ebook being paged through. Every page that stays on screen for about half a second is recognized and added to the end of the pane as soon as it is read, so Speak can start while later pages are still coming. A page that ends mid-sentence runs straight on into the next one; the first page of a recording starts a new paragraph. The button reads Stop Reading meanwhile and stops after the page being read. Turn pages at whatever pace suits you, but leave each one still for a moment; the mouse pointer may stay on the page, though now and then it is read as a stray character such as `#` |
 | Speak | Pick a voice and press Speak (Shift-Cmd-R). Reads the selected part of the pane, or all of it when nothing is selected. Fix a misread word in the pane and press Speak to hear it corrected |
 | Speed | Pick 0.75x to 3x next to the voice. A change applies at once, even in the middle of a sentence, and the pitch stays the same: the audio is time-stretched, not played faster |
 | Pause / Resume | Pause (Cmd-P) holds playback where it is, even in the middle of a sentence. The same button, now labelled Resume, continues from that point |
@@ -114,7 +120,19 @@ order with blank lines where a vertical gap looks like a paragraph break. The he
 from the jar into `~/Library/Caches/dev.zhihua.speech-editor/` on first use; set
 `-Dscreen.ocr=<path>` to use a different binary.
 
-The system-wide shortcut comes from a second bundled Swift helper, `hotkey`, because Java cannot
+Open Video runs a second bundled Swift helper, `pages`, on the recording. It decodes the video
+with `AVAssetReader` and compares a 160-pixel-wide grayscale thumbnail ten times a second: a page
+is a picture that changes by no more than 1% of its pixels for 0.4 s, which page-turn animations
+never do and a moving pointer never exceeds. The macOS screen recorder stores a frame only when
+the screen changes, so a still page is mostly a gap between two frames, and the last frame before
+a gap is always looked at. A settled picture that matches the page before it is skipped. Each page
+is written as a full-size PNG and announced as `page <seconds> <path>` on stdout; `VideoPages`
+reads those lines, runs the `ocr` helper on each PNG while `pages` looks for the next, and joins
+the pages: a newline after a page that ends mid-sentence, nothing after a hyphen, a blank line
+after a finished sentence. On an 87-second recording of 71 pages the first page is in the pane
+after a second and the last after about 35 seconds.
+
+The system-wide shortcut comes from a third bundled Swift helper, `hotkey`, because Java cannot
 register one itself. It calls Carbon's `RegisterEventHotKey`, which works from any process and needs
 no Accessibility permission, prints `ready`, then `pressed` for every hit wherever it happens, and
 exits when its stdin closes, so it dies with the app. The press only arrives through the
@@ -137,7 +155,10 @@ prefetch, pause and resume, stop, failure, status wording), the Copy Screen appe
 stretch (length, pitch and loudness of a sine), pause, resume and speed changes on a real clip
 through the sound system (a few seconds of silence), `say` (a real Chinese WAV, the uninstalled
 voice error, the voice listing), the WAV file (concatenation, speed, format checks, file names),
-the OCR helper (unpacking, plus recognition of text drawn with Java2D on macOS), and the system-wide
+the OCR helper (unpacking, plus recognition of text drawn with Java2D on macOS), Open Video (the
+helper's output lines, how pages are joined, and the real `pages` and `ocr` helpers on
+`src/test/resources/three-pages.mov`: three pages, a pointer moving over one, an abandoned page
+turn, made by `src/test/swift/make-test-video.swift`), and the system-wide
 shortcut (key specs, the remembered choice and the flag that overrides it, the helper protocol
 driven by fake helpers, the real helper registering a key and exiting when its stdin closes, and one
 real press: `src/test/swift/press.swift` posts the

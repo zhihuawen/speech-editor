@@ -1,5 +1,7 @@
 import javax.swing.*;
+import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultEditorKit;
+import javax.swing.text.Document;
 import java.awt.*;
 import java.awt.event.ItemEvent;
 import java.awt.event.KeyEvent;
@@ -28,6 +30,9 @@ import java.util.prefs.Preferences;
  * shortcut (⇧⌘2 unless the Speech menu or {@code -Dscreen.hotkey} says otherwise, registered through
  * {@link GlobalHotkey}) starts it without switching to this window, and the app the key was pressed
  * in stays in front. The menu's choice is remembered in the user's preferences.
+ * Open Video reads an ebook out of a screen recording of its pages: {@link VideoPages} finds every
+ * page that stayed on screen and recognizes its text, and the pages are added to the pane one by
+ * one as they are read.
  * Pause holds playback where it is, even mid-sentence, and the same button, now reading Resume,
  * continues from there; Stop ends it. The speed box changes the reading speed at once without
  * changing the pitch. Save WAV runs the same synthesis but writes the speech to a file instead of
@@ -61,6 +66,14 @@ public class ScreenSpeaker extends JFrame {
         t.setDaemon(true);
         return t;
     });
+    /** Open Video, or Stop Reading while a video is being read: shared by the toolbar button and the menu item. */
+    private final Action videoAction = new AbstractAction("Open Video…") {
+        @Override
+        public void actionPerformed(java.awt.event.ActionEvent e) {
+            VideoPages reading = videoReader;
+            if (reading != null) reading.cancel(); else openVideo();
+        }
+    };
     private final JButton speakButton = new JButton("Speak");
     /** One action for the toolbar button and the menu item, so both flip between Pause and Resume. */
     private final Action pauseAction = new AbstractAction("Pause") {
@@ -91,6 +104,8 @@ public class ScreenSpeaker extends JFrame {
     private volatile GlobalHotkey hotkey;
     /** The shortcut spec in force, as the menu shows it (EDT only). */
     private String hotkeySpec = "none";
+    /** The screen recording being read, if any. */
+    private volatile VideoPages videoReader;
     private volatile boolean capturing;
     private volatile boolean speaking;
     private volatile boolean saving;
@@ -147,7 +162,7 @@ public class ScreenSpeaker extends JFrame {
         }));
 
         updateButtons();
-        setSize(560, 400);
+        setSize(600, 400); // the action row is about 560 px wide
         placeBottomRight();
         applyShortcut(GlobalHotkey.currentSpec(prefs), false);
     }
@@ -169,6 +184,8 @@ public class ScreenSpeaker extends JFrame {
         JMenuBar bar = new JMenuBar();
 
         JMenu file = new JMenu("File");
+        videoAction.putValue(Action.ACCELERATOR_KEY, KeyStroke.getKeyStroke(KeyEvent.VK_O, menuMask));
+        file.add(new JMenuItem(videoAction));
         saveAction.putValue(Action.ACCELERATOR_KEY, KeyStroke.getKeyStroke(KeyEvent.VK_S, menuMask | KeyEvent.SHIFT_DOWN_MASK));
         file.add(new JMenuItem(saveAction));
         file.addSeparator();
@@ -220,13 +237,16 @@ public class ScreenSpeaker extends JFrame {
         return tb;
     }
 
-    /** Copy Screen, Speak, Pause, Stop, and Save WAV. */
+    /** Copy Screen, Open Video, Speak, Pause, Stop, and Save WAV. */
     private JToolBar buildActionBar() {
         JToolBar tb = new JToolBar();
         tb.setFloatable(false);
         copyScreenButton.setToolTipText(COPY_SCREEN_TIP);
         copyScreenButton.addActionListener(e -> copyScreen());
         tb.add(copyScreenButton);
+        JButton videoButton = new JButton(videoAction);
+        videoButton.setToolTipText("Open a screen recording of an ebook and add the text of each page to the end of the pane");
+        tb.add(videoButton);
         speakButton.setToolTipText("Read the text below (or the selected part of it)");
         speakButton.addActionListener(e -> speak());
         tb.add(speakButton);
@@ -291,7 +311,8 @@ public class ScreenSpeaker extends JFrame {
     /**
      * Copy Screen is available between captures; Speak and Save WAV only while nothing is being
      * synthesized; Pause only while something plays; Stop while something plays or is saved. The
-     * pause button reads Resume while playback is held.
+     * pause button reads Resume while playback is held, the video button Stop Reading while a
+     * video is read.
      */
     private void updateButtons() {
         SwingUtilities.invokeLater(() -> {
@@ -302,11 +323,14 @@ public class ScreenSpeaker extends JFrame {
             pauseAction.setEnabled(speaking);
             pauseAction.putValue(Action.NAME, paused ? "Resume" : "Pause");
             stopButton.setEnabled(speaking || saving);
+            videoAction.putValue(Action.NAME, videoReader != null ? "Stop Reading" : "Open Video…");
         });
     }
 
     private void quit() {
         stopSpeech();
+        VideoPages reading = videoReader;
+        if (reading != null) reading.cancel();
         GlobalHotkey h = hotkey;
         if (h != null) h.close();
         dispose();
@@ -496,6 +520,96 @@ public class ScreenSpeaker extends JFrame {
     static String appendParagraph(String existing, String addition) {
         String kept = existing.stripTrailing();
         return kept.isEmpty() ? addition : kept + "\n\n" + addition;
+    }
+
+    // ---------------------------------------------------------------- open video
+
+    /**
+     * Asks for a screen recording of an ebook and reads it in the background: each page's text is
+     * added to the end of the pane as soon as it is recognized, the first as a new paragraph and
+     * the rest joined to the page before (see {@link VideoPages#separator}). Speak can start on
+     * the first pages while later ones are still being read.
+     */
+    private void openVideo() {
+        FileDialog dialog = new FileDialog(this, "Open Screen Recording", FileDialog.LOAD);
+        dialog.setFilenameFilter((dir, name) -> name.toLowerCase().matches(".*\\.(mov|mp4|m4v)"));
+        dialog.setVisible(true);
+        if (dialog.getFile() == null) return; // cancelled
+        Path video = Path.of(dialog.getDirectory(), dialog.getFile());
+        String name = video.getFileName().toString();
+
+        VideoPages reading;
+        try {
+            reading = new VideoPages(VideoPages.locate(), OcrHelper.locate());
+        } catch (IOException e) {
+            setStatus("Open Video failed: " + e.getMessage());
+            error("Open Video failed:\n" + e.getMessage());
+            return;
+        }
+        videoReader = reading;
+        updateButtons();
+        setStatus("Looking for pages in " + name + "...");
+
+        new SwingWorker<Integer, Void>() {
+            private int lastPage;
+            private String where = "";
+
+            @Override
+            protected Integer doInBackground() throws Exception {
+                return reading.read(video, new VideoPages.Listener() {
+                    public void page(int number, double seconds, String text) {
+                        SwingUtilities.invokeLater(() -> {
+                            appendPage(text, lastPage == 0);
+                            lastPage = number;
+                            setStatus("Reading " + name + ": page " + number + where + ". Press Speak any time.");
+                        });
+                    }
+
+                    public void progress(double seconds, double duration) {
+                        SwingUtilities.invokeLater(() -> where = " (" + VideoPages.clock(seconds)
+                                + " of " + VideoPages.clock(duration) + ")");
+                    }
+                });
+            }
+
+            @Override
+            protected void done() {
+                videoReader = null;
+                updateButtons();
+                try {
+                    int pages = get();
+                    if (reading.isCancelled()) {
+                        setStatus("Stopped reading " + name + " after page " + lastPage + ".");
+                    } else if (pages == 0) {
+                        setStatus("No pages found in " + name + ". A page has to stay still for a moment to be read.");
+                    } else {
+                        setStatus("Read " + pages + (pages == 1 ? " page" : " pages") + " from " + name
+                                + ". Press Speak to hear them.");
+                    }
+                } catch (Exception ex) {
+                    Throwable c = ex.getCause() != null ? ex.getCause() : ex;
+                    setStatus("Open Video failed: " + c.getMessage());
+                    error("Open Video failed:\n" + c.getMessage());
+                }
+            }
+        }.execute();
+    }
+
+    /**
+     * Adds a page's text at the end of the pane without touching the rest, so a selection or the
+     * place being read stays put. The first page of a video starts a new paragraph.
+     */
+    private void appendPage(String page, boolean firstPage) {
+        Document doc = text.getDocument();
+        String existing = text.getText();
+        String kept = existing.stripTrailing();
+        String separator = kept.isEmpty() ? "" : firstPage ? "\n\n" : VideoPages.separator(kept);
+        try {
+            doc.remove(kept.length(), existing.length() - kept.length());
+            doc.insertString(kept.length(), separator + page, null);
+        } catch (BadLocationException e) {
+            throw new IllegalStateException(e); // positions come from the text itself
+        }
     }
 
     // ---------------------------------------------------------------- speech

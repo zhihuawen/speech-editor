@@ -22,9 +22,10 @@ dependencies {
 }
 
 // ---------------------------------------------------------------- native helpers (macOS)
-// Screen Speaker recognizes text with Apple's Vision framework and registers its system-wide shortcut
-// with Carbon, each through a tiny Swift program. Gradle compiles them with swiftc (Xcode Command Line
-// Tools) and bundles them into the jar as /bin/ocr and /bin/hotkey.
+// Screen Speaker recognizes text with Apple's Vision framework, finds the pages in a screen recording
+// with AVFoundation and registers its system-wide shortcut with Carbon, each through a tiny Swift
+// program. Gradle compiles them with swiftc (Xcode Command Line Tools) and bundles them into the jar as
+// /bin/ocr, /bin/pages and /bin/hotkey.
 val isMac = System.getProperty("os.name").lowercase().contains("mac")
 val helpersDir = layout.buildDirectory.dir("helpers")
 
@@ -39,7 +40,7 @@ fun swiftHelper(name: String) = tasks.register<Exec>("compile" + name.replaceFir
     doFirst { binary.get().asFile.parentFile.mkdirs() }
     commandLine("swiftc", "-O", "-o", binary.get().asFile.absolutePath, source.asFile.absolutePath)
 }
-val nativeHelpers = listOf(swiftHelper("ocr"), swiftHelper("hotkey"))
+val nativeHelpers = listOf(swiftHelper("ocr"), swiftHelper("pages"), swiftHelper("hotkey"))
 
 sourceSets.main { resources.srcDir(helpersDir) }
 tasks.processResources { dependsOn(nativeHelpers) }
@@ -49,6 +50,7 @@ tasks.test {
     dependsOn(nativeHelpers)
     if (isMac) {
         systemProperty("ocr.helper", helpersDir.get().file("bin/ocr").asFile.absolutePath)
+        systemProperty("pages.helper", helpersDir.get().file("bin/pages").asFile.absolutePath)
         systemProperty("hotkey.helper", helpersDir.get().file("bin/hotkey").asFile.absolutePath)
     }
     systemProperty("java.awt.headless", "true") // tests draw images and play sound, never open windows
