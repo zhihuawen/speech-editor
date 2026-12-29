@@ -12,10 +12,11 @@ final class TextChunker {
 
     /**
      * A sentence ends at . ! ? or the Chinese 。！？ (optionally followed by closing quotes or
-     * brackets) before whitespace or the next character.
+     * brackets) before whitespace or the next character. A point between two digits (0.143) is a
+     * decimal point, not the end of a sentence.
      */
     private static final Pattern SENTENCE =
-            Pattern.compile("[^.!?。！？]*(?:[.!?。！？]+[\"'”’)\\]）】」』》]*|$)\\s*");
+            Pattern.compile("(?:[^.!?。！？]|(?<=\\d)\\.(?=\\d))*(?:[.!?。！？]+[\"'”’)\\]）】」』》]*|$)\\s*");
     /** A blank line (possibly with spaces) separates paragraphs. */
     private static final Pattern PARAGRAPH_BREAK = Pattern.compile("\\n[ \\t]*\\n");
     /**

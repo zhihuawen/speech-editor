@@ -13,6 +13,12 @@ class TextChunkerTest {
     }
 
     @Test
+    void keepsDecimalNumbersWhole() {
+        assertEquals(List.of("0.143 is closest to", "1/7.", "Pi is about 3.14."),
+                TextChunker.chunks("0.143 is closest to 1/7. Pi is about 3.14.", 20));
+    }
+
+    @Test
     void joinsLineBreaksInsideAParagraphWithSpaces() {
         List<String> chunks = TextChunker.chunks("The quick brown\nfox jumps over\nthe lazy dog.", 200);
         assertEquals(List.of("The quick brown fox jumps over the lazy dog."), chunks);
