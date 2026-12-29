@@ -5,7 +5,7 @@ Small macOS apps that read text aloud, built with Gradle as one multi-module pro
 | Module | What it is |
 |---|---|
 | [`screen-speaker`](screen-speaker/README.md) | Screen Speaker: copies text off the screen (or out of a screen recording of an ebook) and reads it, English with ollama `phonon`, Chinese with macOS `say` |
-| [`quiz-reader`](quiz-reader/README.md) | Quiz Reader: reads the questions in a Google Doc one at a time and waits for Answer before reading the answer and moving on |
+| [`quiz-reader`](quiz-reader/README.md) | Quiz Reader: reads the questions in a Google Doc one at a time: Answer reads the answer, Next goes on to the next question |
 | `speech` | The text-to-speech code both apps share: `OllamaSpeech`, `SaySpeech`, `SpeechPipeline` (synthesizes the next chunk while the current one plays), `TextChunker`, `TimeStretch`, `WavFile` |
 
 ## Build

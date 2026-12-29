@@ -10,7 +10,7 @@ import java.util.prefs.Preferences;
 /**
  * Quizzes a student from a Google Doc. Paste the link of a publicly readable doc, press Start, and
  * the first question is shown in the text pane and read aloud. Then it waits: Answer reads the
- * answer line, says "Next question" and goes on to the next one. See {@link QuizSession} for the
+ * answer line, and once it has been read, Next says "Next question" and reads the next one. See {@link QuizSession} for the
  * flow, {@link QuizDoc} for how questions are found and {@link SpokenText} for how math is read.
  *
  * Speech comes from the speech module: ollama phonon through {@link OllamaSpeech}, fed chunk by chunk
@@ -28,6 +28,7 @@ public class QuizReader extends JFrame {
     private final JComboBox<String> speed = new JComboBox<>(SPEEDS);
     private final JButton startButton = new JButton("Start");
     private final JButton answerButton = new JButton("Answer");
+    private final JButton nextButton = new JButton("Next");
     private final JTextArea text = new JTextArea();
     private final JLabel status = new JLabel(HINT);
     private final JLabel progress = new JLabel(" ");
@@ -61,10 +62,13 @@ public class QuizReader extends JFrame {
         JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         startButton.setToolTipText("Read the doc and start at the first question");
         startButton.addActionListener(e -> start());
-        answerButton.setToolTipText("Read the answer, then go on to the next question");
+        answerButton.setToolTipText("Read the answer to this question");
         answerButton.addActionListener(e -> answer());
+        nextButton.setToolTipText("Go on to the next question (after the answer has been read)");
+        nextButton.addActionListener(e -> next());
         controls.add(startButton);
         controls.add(answerButton);
+        controls.add(nextButton);
         controls.add(new JLabel("   Voice:"));
         voice.setEditable(true);
         voice.setSelectedItem(prefs.get("voice", OllamaSpeech.DEFAULT_VOICES[0]));
@@ -161,9 +165,15 @@ public class QuizReader extends JFrame {
         updateButtons();
     }
 
+    private void next() {
+        if (session != null) session.next();
+        updateButtons();
+    }
+
     private void updateButtons() {
         startButton.setEnabled(!loading);
-        answerButton.setEnabled(session != null && session.phase() != QuizSession.Phase.FINISHED);
+        answerButton.setEnabled(session != null && session.canAnswer());
+        nextButton.setEnabled(session != null && session.canGoNext());
     }
 
     private final class Screen implements QuizSession.Screen {

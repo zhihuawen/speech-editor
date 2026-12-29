@@ -3,11 +3,12 @@ import java.util.List;
 
 /**
  * Goes through the questions one at a time. {@link #start()} shows and reads the first question,
- * then waits. Each {@link #answer()} reads the answer line, says "Next question" and reads the next
- * question, then waits again; after the last answer it says that was the last question.
+ * then waits. {@link #answer()} reads the answer line and waits again. Once the answer has been read,
+ * {@link #next()} says "Next question" and reads the next one. After the last answer it says that was
+ * the last question.
  *
- * Answer pressed while a question is still being read cuts it short and reads the answer. Pressed
- * again while the answer is being read, it skips straight to the next question.
+ * Answer pressed while a question is still being read cuts it short and reads the answer. Next is
+ * only possible after the answer has been read to the end.
  *
  * All calls, including the {@link Voice}'s done callbacks, happen on one thread (the Swing event
  * thread in the app).
@@ -29,7 +30,11 @@ final class QuizSession {
         void stop();
     }
 
-    enum Phase { QUESTION, ANSWER, FINISHED }
+    /**
+     * QUESTION: the question is being read or waits for Answer. ANSWER: the answer is being read.
+     * ANSWERED: the answer has been read and Next can go on. FINISHED: the last answer has been read.
+     */
+    enum Phase { QUESTION, ANSWER, ANSWERED, FINISHED }
 
     static final String NEXT_QUESTION = "Next question.";
     static final String LAST_QUESTION = "That was the last question.";
@@ -54,25 +59,33 @@ final class QuizSession {
         ask(0, false);
     }
 
+    /** Reads the answer to the question on screen; does nothing unless a question is waiting for it. */
     void answer() {
-        switch (phase) {
-            case QUESTION -> {
-                voice.stop();
-                phase = Phase.ANSWER;
-                QuizDoc.Question q = questions.get(index);
-                screen.append("\n\nANSWER: " + q.answer());
-                boolean last = index == questions.size() - 1;
-                List<String> chunks = chunks("Answer: " + q.answer());
-                if (last) chunks.add(LAST_QUESTION);
-                screen.status("Question " + (index + 1) + " of " + questions.size() + ": the answer");
-                voice.say(chunks, this::next);
-            }
-            case ANSWER -> {
-                voice.stop();
-                next();
-            }
-            case FINISHED -> { }
-        }
+        if (phase != Phase.QUESTION) return;
+        voice.stop();
+        phase = Phase.ANSWER;
+        QuizDoc.Question q = questions.get(index);
+        screen.append("\n\nANSWER: " + q.answer());
+        boolean last = index == questions.size() - 1;
+        List<String> chunks = chunks("Answer: " + q.answer());
+        if (last) chunks.add(LAST_QUESTION);
+        screen.status("Question " + (index + 1) + " of " + questions.size() + ": the answer");
+        voice.say(chunks, this::answerRead);
+    }
+
+    /** Announces and reads the next question; does nothing until the current answer has been read. */
+    void next() {
+        if (phase != Phase.ANSWERED) return;
+        voice.stop();
+        ask(index + 1, true);
+    }
+
+    boolean canAnswer() {
+        return phase == Phase.QUESTION;
+    }
+
+    boolean canGoNext() {
+        return phase == Phase.ANSWERED;
     }
 
     Phase phase() {
@@ -88,9 +101,10 @@ final class QuizSession {
         return questions.size();
     }
 
-    private void next() {
+    private void answerRead() {
         if (index + 1 < questions.size()) {
-            ask(index + 1, true);
+            phase = Phase.ANSWERED;
+            screen.status("Question " + (index + 1) + " of " + questions.size() + " done. Press Next for the next question.");
         } else {
             phase = Phase.FINISHED;
             screen.status("All " + questions.size() + " questions done. Press Start to go again.");

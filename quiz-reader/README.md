@@ -2,8 +2,9 @@
 
 Practice a quiz on your own. Paste the link of a Google Doc full of questions, press **Start**, and
 Quiz Reader shows the first question and reads it aloud, then waits. When you have your answer,
-press **Answer**: it reads the doc's answer line, says "Next question" and reads the next one. After
-the last answer it says "That was the last question."
+press **Answer** to hear the doc's answer line. Once the answer has been read, press **Next**: it
+says "Next question" and reads the next one. After the last answer it says "That was the last
+question."
 
 ## The doc
 
@@ -39,7 +40,8 @@ ANSWER: X) SUBTRACTION
 |---|---|
 | Google Doc | The doc's link. Return in this box is the same as Start. The last link is remembered |
 | Start | Downloads the doc and starts at the first question. Pressed again, it starts over (and picks up edits made to the doc meanwhile) |
-| Answer | Reads the answer line and goes on to the next question. Pressed while the question is still being read, it stops and reads the answer. Pressed while the answer is being read, it skips to the next question |
+| Answer | Reads the answer line. Pressed while the question is still being read, it stops and reads the answer |
+| Next | Says "Next question" and reads the next one. It turns on only after the answer has been read to the end |
 | Voice, Speed | The ollama `phonon` voice and reading speed, the same ones Screen Speaker offers. A speed change applies right away |
 
 The text pane shows the question being read. The answer line is added under it when you press
@@ -66,7 +68,7 @@ java -jar quiz-reader/build/libs/quiz-reader.jar
 
 | Class | Role |
 |---|---|
-| `QuizReader` | The window: link box, Start and Answer, voice and speed, text pane, status line |
+| `QuizReader` | The window: link box, Start, Answer and Next, voice and speed, text pane, status line |
 | `QuizSession` | The question/answer flow, kept free of Swing so the tests can drive it |
 | `QuizDoc` | Builds the export URL from a link, downloads the doc, finds the questions |
 | `SpokenText` | Rewrites math and capitals into words for the voice |

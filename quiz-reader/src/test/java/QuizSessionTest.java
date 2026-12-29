@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class QuizSessionTest {
@@ -51,20 +52,44 @@ class QuizSessionTest {
     }
 
     @Test
-    void answerReadsTheAnswerThenAnnouncesAndReadsTheNextQuestion() {
+    void answerReadsTheAnswerAndWaitsForNext() {
         Fake f = new Fake();
         QuizSession s = new QuizSession(QUESTIONS, f, f);
         s.start();
+        assertFalse(s.canGoNext()); // the question is being read
         f.finish();
+        assertFalse(s.canGoNext()); // the question has been read, the answer not yet
+        assertTrue(s.canAnswer());
         s.answer();
         assertTrue(f.text.endsWith("have?\n\nANSWER: 0"), f.text);
         assertEquals(List.of("Answer: 0."), f.lastSaid());
         assertEquals(QuizSession.Phase.ANSWER, s.phase());
+        assertFalse(s.canGoNext()); // the answer is still being read
+        assertFalse(s.canAnswer());
+        s.next(); // too early: ignored
+        assertEquals(0, s.index());
         f.finish();
+        assertEquals(QuizSession.Phase.ANSWERED, s.phase());
+        assertTrue(s.canGoNext());
+        assertTrue(f.status.contains("Press Next"), f.status);
+        assertEquals(2, f.said.size()); // nothing more is said until Next
+    }
+
+    @Test
+    void nextAnnouncesAndReadsTheNextQuestion() {
+        Fake f = new Fake();
+        QuizSession s = new QuizSession(QUESTIONS, f, f);
+        s.start();
+        s.answer();
+        f.finish();
+        s.next();
         assertEquals("BONUS 2 · Short Answer\nWhat is 2 + 2?", f.text);
         assertEquals(List.of(QuizSession.NEXT_QUESTION, "bonus 2, Short Answer. What is 2 plus 2?"), f.lastSaid());
         assertEquals(1, s.index());
         assertEquals(QuizSession.Phase.QUESTION, s.phase());
+        assertFalse(s.canGoNext());
+        s.answer(); // answer again, on the new question
+        assertEquals(List.of("Answer: 4.", QuizSession.LAST_QUESTION), f.lastSaid());
     }
 
     @Test
@@ -74,13 +99,17 @@ class QuizSessionTest {
         s.start();
         s.answer();
         f.finish();
+        s.next();
         s.answer();
         assertEquals(List.of("Answer: 4.", QuizSession.LAST_QUESTION), f.lastSaid());
         f.finish();
         assertEquals(QuizSession.Phase.FINISHED, s.phase());
+        assertFalse(s.canGoNext());
+        assertFalse(s.canAnswer());
         assertTrue(f.status.startsWith("All 2 questions done"));
         int said = f.said.size();
         s.answer(); // nothing left
+        s.next();
         assertEquals(said, f.said.size());
     }
 
@@ -96,15 +125,15 @@ class QuizSessionTest {
     }
 
     @Test
-    void answerDuringTheAnswerSkipsToTheNextQuestion() {
+    void answerPressedAgainDoesNotRepeatOrSkip() {
         Fake f = new Fake();
         QuizSession s = new QuizSession(QUESTIONS, f, f);
         s.start();
         s.answer();
         s.answer(); // the answer is still being read
-        assertEquals(1, s.index());
-        assertEquals(QuizSession.Phase.QUESTION, s.phase());
-        assertEquals(QuizSession.NEXT_QUESTION, f.lastSaid().get(0));
+        assertEquals(2, f.said.size());
+        assertEquals(0, s.index());
+        assertEquals(QuizSession.Phase.ANSWER, s.phase());
     }
 
     @Test
@@ -114,6 +143,7 @@ class QuizSessionTest {
         s.start();
         s.answer();
         f.finish();
+        s.next();
         s.start();
         assertEquals(0, s.index());
         assertEquals(QuizSession.Phase.QUESTION, s.phase());
