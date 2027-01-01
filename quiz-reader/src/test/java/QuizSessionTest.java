@@ -149,4 +149,71 @@ class QuizSessionTest {
         assertEquals(QuizSession.Phase.QUESTION, s.phase());
         assertTrue(f.text.startsWith("TOSS-UP 2"));
     }
+
+    @Test
+    void repeatReadsTheQuestionAgainAndStillWaitsForAnswer() {
+        Fake f = new Fake();
+        QuizSession s = new QuizSession(QUESTIONS, f, f);
+        assertFalse(s.canRepeat()); // nothing asked yet
+        s.start();
+        List<String> question = f.lastSaid();
+        assertTrue(s.canRepeat()); // even while the question is still being read
+        int stops = f.stops;
+        s.repeat();
+        assertEquals(stops + 1, f.stops);
+        assertEquals(question, f.lastSaid()); // no "Next question" this time
+        assertEquals(QuizSession.Phase.QUESTION, s.phase());
+        f.finish();
+        assertTrue(s.canAnswer());
+        s.answer();
+        assertEquals(List.of("Answer: 0."), f.lastSaid());
+    }
+
+    @Test
+    void repeatReadsThePaneAsEdited() {
+        Fake f = new Fake();
+        QuizSession s = new QuizSession(QUESTIONS, f, f);
+        s.start();
+        f.text = "What is 3 + 3?";
+        s.repeat();
+        assertEquals(List.of("What is 3 plus 3?"), f.lastSaid());
+    }
+
+    @Test
+    void afterTheAnswerRepeatReadsOnlyTheQuestionAndNextStaysOn() {
+        Fake f = new Fake();
+        QuizSession s = new QuizSession(QUESTIONS, f, f);
+        s.start();
+        List<String> question = f.lastSaid();
+        s.answer();
+        assertFalse(s.canRepeat()); // the answer is being read
+        int said = f.said.size();
+        s.repeat();
+        assertEquals(said, f.said.size());
+        f.finish();
+        assertTrue(s.canRepeat());
+        s.repeat();
+        assertEquals(question, f.lastSaid());
+        assertEquals(QuizSession.Phase.ANSWERED, s.phase());
+        assertTrue(s.canGoNext());
+        s.next(); // cuts the repeat short
+        assertEquals(1, s.index());
+        assertEquals(QuizSession.NEXT_QUESTION, f.lastSaid().get(0));
+    }
+
+    @Test
+    void theLastQuestionCanBeRepeatedAfterTheEnd() {
+        Fake f = new Fake();
+        QuizSession s = new QuizSession(QUESTIONS, f, f);
+        s.start();
+        s.answer();
+        f.finish();
+        s.next();
+        s.answer();
+        f.finish();
+        assertEquals(QuizSession.Phase.FINISHED, s.phase());
+        s.repeat();
+        assertEquals(List.of("bonus 2, Short Answer. What is 2 plus 2?"), f.lastSaid());
+        assertEquals(QuizSession.Phase.FINISHED, s.phase());
+    }
 }

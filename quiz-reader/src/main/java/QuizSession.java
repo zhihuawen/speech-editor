@@ -1,5 +1,7 @@
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Goes through the questions one at a time. {@link #start()} shows and reads the first question,
@@ -8,7 +10,8 @@ import java.util.List;
  * the last question.
  *
  * Answer pressed while a question is still being read cuts it short and reads the answer. Next is
- * only possible after the answer has been read to the end.
+ * only possible after the answer has been read to the end. {@link #repeat()} reads the question on
+ * screen again, at any time except while its answer is being read; it doesn't change what comes next.
  *
  * All calls, including the {@link Voice}'s done callbacks, happen on one thread (the Swing event
  * thread in the app).
@@ -40,6 +43,8 @@ final class QuizSession {
     static final String LAST_QUESTION = "That was the last question.";
     /** Characters per synthesis request; a short first chunk gets the first words out sooner. */
     static final int CHUNK_CHARS = 280;
+    /** The answer line {@link #answer()} adds under the question; the last one in the pane. */
+    private static final Pattern ANSWER_LINE = Pattern.compile("(?m)^ANSWER:");
 
     private final List<QuizDoc.Question> questions;
     private final Screen screen;
@@ -67,7 +72,8 @@ final class QuizSession {
         QuizDoc.Question q = questions.get(index);
         screen.append("\n\nANSWER: " + q.answer());
         boolean last = index == questions.size() - 1;
-        List<String> chunks = chunks("Answer: " + q.answer());
+        // Spoken on its own, so an answer in capitals is recognized as one and lowered.
+        List<String> chunks = new ArrayList<>(TextChunker.chunks("Answer: " + SpokenText.of(q.answer()), CHUNK_CHARS));
         if (last) chunks.add(LAST_QUESTION);
         screen.status("Question " + (index + 1) + " of " + questions.size() + ": the answer");
         voice.say(chunks, this::answerRead);
@@ -78,6 +84,28 @@ final class QuizSession {
         if (phase != Phase.ANSWERED) return;
         voice.stop();
         ask(index + 1, true);
+    }
+
+    /**
+     * Reads the question on screen again, as the pane shows it now, but not its answer. The flow stays
+     * where it was: a question still waits for Answer, and after the answer Next is still on.
+     */
+    void repeat() {
+        if (!canRepeat()) return;
+        voice.stop();
+        String question = screen.text();
+        if (phase != Phase.QUESTION) {
+            Matcher m = ANSWER_LINE.matcher(question);
+            int answerAt = -1;
+            while (m.find()) answerAt = m.start();
+            if (answerAt >= 0) question = question.substring(0, answerAt);
+        }
+        voice.say(chunks(question), () -> { });
+    }
+
+    /** Whether there is a question to repeat that isn't having its answer read. */
+    boolean canRepeat() {
+        return index >= 0 && phase != Phase.ANSWER;
     }
 
     boolean canAnswer() {

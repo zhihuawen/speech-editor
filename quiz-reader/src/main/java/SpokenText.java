@@ -7,9 +7,12 @@ import java.util.regex.Pattern;
 /**
  * Rewrites quiz text the way a quiz reader would say it, so the voice doesn't trip over math:
  * x² is "x squared", √25 "the square root of 25", log₃ "log base 3", –10 "negative 10", 1/7
- * "1 over 7". A "(read as: …)" hint replaces the expression it follows. Words in capitals
- * (HYPOTENUSE) are lowered so they are said, not spelled out, and every line ends in a stop so
- * multiple-choice options get a pause between them.
+ * "1 over 7". A "(read as: …)" hint replaces the expression it follows, and so does a hint in square
+ * brackets as NSB papers write them ("85² [85 squared]"); a bracketed pronunciation guide
+ * ("Arrhenius [ahr-RAY-nee-oos]") is left out, and a single bracketed word ("[yields]") is read where
+ * it stands. A line written in capitals (most answers: "ANSWER: HYPOTENUSE") is lowered so its words
+ * are said, not spelled out, while acronyms in ordinary sentences (DNA, SI) are kept. Every line ends
+ * in a stop so multiple-choice options get a pause between them.
  */
 final class SpokenText {
 
@@ -19,6 +22,11 @@ final class SpokenText {
      */
     private static final Pattern READ_AS =
             Pattern.compile("\\s*(?:\\(\\s*read as:?|\\bread as:)\\s*([^)]*)\\)?", Pattern.CASE_INSENSITIVE);
+    /**
+     * A hint in square brackets: words, numbers and simple punctuation only, so that math in brackets
+     * ("[8 + (2 – 10)]", "[–10, 5]") is not taken for one.
+     */
+    private static final Pattern BRACKET_HINT = Pattern.compile("\\s*\\[([A-Za-z0-9 ,.'’-]*[A-Za-z]{2,}[A-Za-z0-9 ,.'’-]*)\\]");
     /** A multiple-choice option label at the start of a line or of the answer: "W) ", "Answer: X) ". */
     private static final Pattern OPTION = Pattern.compile("^((?i:answer\\s*:\\s*)?)([A-Z])\\)\\s+");
     private static final Pattern FUNCTION_NAMES = Pattern.compile("(?i)log|ln|sin|cos|tan|sec|csc|cot");
@@ -40,10 +48,13 @@ final class SpokenText {
             + "|(?:(?<=[\\d)\\]])|(?<=\\b[A-Za-z]))\\s*–\\s*|\\s*–\\s*(?=[\\d(√π]|[A-Za-z]\\b)");
     /** An en dash left between words is punctuation, not a minus sign. */
     private static final Pattern DASH = Pattern.compile("\\s*–\\s*");
+    /** A whole number and a fraction, 3 4/7: "3 and 4 over 7". */
+    private static final Pattern MIXED_NUMBER = Pattern.compile("(?<![\\d.,/])(\\d+) (\\d+/\\d+)(?![\\d/])");
     private static final Pattern FRACTION = Pattern.compile("(?<=[\\dπ)])\\s*/\\s*(?=[\\dπ(])");
     private static final Pattern DEGREES = Pattern.compile("(?<=\\d)\\s*[º°]");
-    /** A word written all in capitals (two letters or more, hyphens and apostrophes allowed). */
-    private static final Pattern CAPITALS = Pattern.compile("\\b[A-Z][A-Z'’-]*[A-Z]\\b");
+    private static final Pattern ROUND_WORDS = Pattern.compile("\\b(TOSS-?UP|BONUS)\\b");
+    /** A root right after a number: 5√3 is "5 root 3". */
+    private static final Pattern NUMBER_ROOT = Pattern.compile("(?<=[\\d)])\\s*√");
     private static final Pattern ENDS_IN_STOP = Pattern.compile(".*[.?!:;,]$");
 
     private static final String[][] SYMBOLS = {
@@ -70,7 +81,7 @@ final class SpokenText {
 
     private static String line(String line) {
         // Soft hyphens and the Unicode hyphen (some docs have "a -\u00AD\u2010 2") are a plain hyphen.
-        String s = line.replace("\u00AD", "").replace("-\u2010", "-").replace('\u2010', '-').strip();
+        String s = plainLetters(line.replace("\u00AD", "").replace("-\u2010", "-").replace('\u2010', '-')).strip();
         String label = "";
         Matcher option = OPTION.matcher(s);
         if (option.find()) {
@@ -78,16 +89,20 @@ final class SpokenText {
             s = s.substring(option.end());
         }
         s = readAs(s);
+        s = bracketHints(s);
+        s = NUMBER_ROOT.matcher(s).replaceAll(" root ");
         s = superscripts(s);
         s = subscripts(s);
         s = CARET_POWER.matcher(s).replaceAll(m -> Matcher.quoteReplacement(" to the power of " + m.group(1)));
         s = DEGREES.matcher(s).replaceAll(" degrees");
+        s = MIXED_NUMBER.matcher(s).replaceAll("$1 and $2");
         s = FRACTION.matcher(s).replaceAll(" over ");
         s = NEGATIVE.matcher(s).replaceAll("$1negative ");
         s = MINUS.matcher(s).replaceAll(" minus ");
         s = DASH.matcher(s).replaceAll(", ");
         for (String[] symbol : SYMBOLS) s = s.replace(symbol[0], symbol[1]);
-        s = CAPITALS.matcher(s).replaceAll(m -> Matcher.quoteReplacement(m.group().toLowerCase(Locale.ROOT)));
+        s = ROUND_WORDS.matcher(s).replaceAll(m -> m.group(1).startsWith("B") ? "bonus" : "toss-up");
+        if (mostlyCapitals(s)) s = s.toLowerCase(Locale.ROOT);
         s = (label + s).replaceAll("\\s+", " ").replaceAll(" ([,.;:?!])", "$1").replaceAll(",+", ",").strip();
         if (s.isEmpty()) return s;
         return ENDS_IN_STOP.matcher(s).matches() ? s : s + ".";
@@ -118,6 +133,47 @@ final class SpokenText {
             last = m.end();
         }
         return out.append(s.substring(last)).toString();
+    }
+
+    /** At least four letters, and seven in ten of them capitals. */
+    private static boolean mostlyCapitals(String s) {
+        int letters = 0, capitals = 0;
+        for (char c : s.toCharArray()) {
+            if (Character.isLetter(c)) {
+                letters++;
+                if (Character.isUpperCase(c)) capitals++;
+            }
+        }
+        return letters >= 4 && capitals * 10 >= letters * 7;
+    }
+
+    /** Handles each [bracket] hint: see the class comment. */
+    static String bracketHints(String s) {
+        Matcher m = BRACKET_HINT.matcher(s);
+        StringBuilder out = new StringBuilder();
+        int last = 0;
+        while (m.find()) {
+            String before = s.substring(last, m.start());
+            String hint = m.group(1).strip();
+            if (!hint.contains(" ")) {
+                boolean pronunciation = hint.contains("-") || hint.equals(hint.toUpperCase(Locale.ROOT));
+                out.append(before).append(pronunciation ? "" : " " + hint);
+            } else {
+                out.append(readAs(before + " (read as: " + hint + ")"));
+            }
+            last = m.end();
+        }
+        return out.append(s.substring(last)).toString();
+    }
+
+    /** Mathematical italic and bold letters (𝑥, 𝐀), which PDFs use for variables, as plain ones. */
+    private static String plainLetters(String s) {
+        StringBuilder out = new StringBuilder();
+        s.codePoints().forEach(c -> {
+            if (c >= 0x1D400 && c <= 0x1D7FF) out.append(java.text.Normalizer.normalize(new String(Character.toChars(c)), java.text.Normalizer.Form.NFKC));
+            else out.appendCodePoint(c);
+        });
+        return out.toString();
     }
 
     private static int expressionStart(String before) {

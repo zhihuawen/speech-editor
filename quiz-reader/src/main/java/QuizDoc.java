@@ -14,14 +14,20 @@ import java.util.regex.Pattern;
  * The questions in a Google Doc. A question is everything since the previous answer up to a line
  * starting with {@code ANSWER:}; when that stretch has a heading like {@code TOSS-UP 2 · Short Answer}
  * or {@code BONUS 4 · Multiple Choice}, the question starts at the heading, so round titles and
- * "Source:" lines above it are left out.
+ * "Source:" lines above it are left out. A round title like {@code Set 5 Round 9 (Math)} gives the
+ * questions after it their category.
  *
  * The doc is read through Google's plain-text export, which needs no sign-in when the doc is shared
  * as "Anyone with the link can view". A link to one tab ({@code ?tab=t.xxx}) reads only that tab.
  */
 final class QuizDoc {
 
-    record Question(String heading, String body, String answer) {
+    /** {@code category} is the subject, like "Math" or "Life Science", or "" when the source doesn't say. */
+    record Question(String heading, String body, String answer, String category) {
+        Question(String heading, String body, String answer) {
+            this(heading, body, answer, "");
+        }
+
         /** What the text pane shows while the question is read: the heading, then the question. */
         String display() {
             return heading.isEmpty() ? body : heading + "\n" + body;
@@ -32,10 +38,18 @@ final class QuizDoc {
     private static final Pattern BARE_ID = Pattern.compile("[A-Za-z0-9_-]{25,}");
     private static final Pattern TAB = Pattern.compile("[?&#]tab=([A-Za-z0-9._-]+)");
     private static final Pattern ANSWER = Pattern.compile("^ANSWER\\s*:\\s*(.*)$", Pattern.CASE_INSENSITIVE);
+    /** "Set 5 Round 9 (Math)": the category is in the brackets. */
+    private static final Pattern ROUND_TITLE = Pattern.compile("^Set \\d+ Round \\d+ \\(([^)]+)\\)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern HEADING =
             Pattern.compile("^(TOSS[- ]?UP|BONUS|QUESTION)\\b.*", Pattern.CASE_INSENSITIVE);
 
     private QuizDoc() {
+    }
+
+    /** Whether {@code link} is a Google Doc link or a bare document ID. */
+    static boolean isGoogleDoc(String link) {
+        String s = link.strip();
+        return (s.contains("docs.google.com") && DOC_ID.matcher(s).find()) || BARE_ID.matcher(s).matches();
     }
 
     /** The plain-text export URL for a Google Doc link (or a bare document ID). */
@@ -77,11 +91,16 @@ final class QuizDoc {
     static List<Question> parse(String text) {
         List<Question> questions = new ArrayList<>();
         List<String> pending = new ArrayList<>();
+        String category = "";
         for (String raw : text.replace("\uFEFF", "").split("\\r?\\n|\\r")) {
             String line = raw.strip();
             Matcher answer = ANSWER.matcher(line);
-            if (answer.matches()) {
-                Question q = question(pending, answer.group(1).strip());
+            Matcher title = ROUND_TITLE.matcher(line);
+            if (title.matches()) {
+                category = NsbPdf.category(title.group(1).toUpperCase(java.util.Locale.ROOT));
+                pending.add(line);
+            } else if (answer.matches()) {
+                Question q = question(pending, answer.group(1).strip(), category);
                 if (q != null) questions.add(q);
                 pending.clear();
             } else if (!line.isEmpty()) {
@@ -91,7 +110,7 @@ final class QuizDoc {
         return questions;
     }
 
-    private static Question question(List<String> lines, String answer) {
+    private static Question question(List<String> lines, String answer, String category) {
         int heading = -1;
         for (int i = lines.size() - 1; i >= 0; i--) {
             if (HEADING.matcher(lines.get(i)).matches()) {
@@ -101,6 +120,6 @@ final class QuizDoc {
         }
         List<String> body = heading < 0 ? lines : lines.subList(heading + 1, lines.size());
         if (body.isEmpty() && heading < 0) return null;
-        return new Question(heading < 0 ? "" : lines.get(heading), String.join("\n", body), answer);
+        return new Question(heading < 0 ? "" : lines.get(heading), String.join("\n", body), answer, category);
     }
 }

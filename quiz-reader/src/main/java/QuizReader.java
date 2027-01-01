@@ -8,10 +8,19 @@ import java.util.concurrent.CompletionException;
 import java.util.prefs.Preferences;
 
 /**
- * Quizzes a student from a Google Doc. Paste the link of a publicly readable doc, press Start, and
+ * Quizzes a student from a Google Doc or a National Science Bowl round PDF. Paste the link of a
+ * publicly readable doc (or of a PDF, or a PDF's file path), pick a question type or leave it at All,
+ * press Start, and
  * the first question is shown in the text pane and read aloud. Then it waits: Answer reads the
- * answer line, and once it has been read, Next says "Next question" and reads the next one. See {@link QuizSession} for the
- * flow, {@link QuizDoc} for how questions are found and {@link SpokenText} for how math is read.
+ * answer line, and once it has been read, Next says "Next question" and reads the next one. Repeat
+ * reads the question again.
+ *
+ * The keyboard focus follows the flow, so Space alone runs a quiz: it sits on Start, then on Answer
+ * while a question waits for it, then on Next once the answer has been read. While the answer is
+ * being read it stays on the (disabled) Answer button, so an early Space does nothing. It is left
+ * alone while the user is typing in the text pane or the voice box. See {@link QuizSession} for the
+ * flow, {@link QuizSource}, {@link QuizDoc} and {@link NsbPdf} for how questions are found and
+ * {@link SpokenText} for how math is read.
  *
  * Speech comes from the speech module: ollama phonon through {@link OllamaSpeech}, fed chunk by chunk
  * through a {@link SpeechPipeline}. Run with {@code ./gradlew :quiz-reader:run} or
@@ -20,15 +29,17 @@ import java.util.prefs.Preferences;
 public class QuizReader extends JFrame {
 
     private static final String[] SPEEDS = {"0.75x", "1x", "1.25x", "1.5x", "1.75x", "2x"};
-    private static final String HINT = "Paste the link of a Google Doc that anyone with the link can view, then press Start.";
+    private static final String HINT = "Paste the link of a Google Doc anyone with the link can view, or of an NSB question PDF, then press Start.";
 
     private final Preferences prefs = Preferences.userRoot().node("dev/zhihua/quiz-reader");
     private final JTextField link = new JTextField(prefs.get("link", ""));
+    private final JComboBox<String> type = new JComboBox<>();
     private final JComboBox<String> voice = new JComboBox<>(OllamaSpeech.DEFAULT_VOICES);
     private final JComboBox<String> speed = new JComboBox<>(SPEEDS);
     private final JButton startButton = new JButton("Start");
     private final JButton answerButton = new JButton("Answer");
     private final JButton nextButton = new JButton("Next");
+    private final JButton repeatButton = new JButton("Repeat");
     private final JTextArea text = new JTextArea();
     private final JLabel status = new JLabel(HINT);
     private final JLabel progress = new JLabel(" ");
@@ -50,14 +61,33 @@ public class QuizReader extends JFrame {
             public void windowClosing(WindowEvent e) {
                 speaker.stop();
             }
+
+            @Override
+            public void windowOpened(WindowEvent e) {
+                // With a link remembered, Space starts right away; without one, type the link first.
+                (link.getText().isBlank() ? link : startButton).requestFocusInWindow();
+            }
         });
+        setFocusTraversalPolicy(new StepFocusPolicy());
 
         JPanel top = new JPanel(new BorderLayout(6, 6));
         top.setBorder(BorderFactory.createEmptyBorder(8, 8, 0, 8));
-        top.add(new JLabel("Google Doc:"), BorderLayout.WEST);
-        link.setToolTipText("A docs.google.com/document link; a link to one tab reads only that tab");
+        top.add(new JLabel("Doc:"), BorderLayout.WEST);
+        link.setToolTipText("A Google Doc link (a link to one tab reads only that tab), "
+                + "or the link or file path of a National Science Bowl round PDF");
         link.addActionListener(e -> start());
         top.add(link, BorderLayout.CENTER);
+        JPanel typeBox = new JPanel(new BorderLayout(6, 0));
+        typeBox.add(new JLabel("Type:"), BorderLayout.WEST);
+        showTypes(List.of());
+        type.setSelectedItem(prefs.get("type", QuizSource.ALL));
+        type.setToolTipText("Which questions to ask; All asks every question. Takes effect at Start");
+        type.addActionListener(e -> {
+            prefs.put("type", selectedType());
+            if (session != null) status.setText("Press Start to begin again with " + describe(selectedType()) + ".");
+        });
+        typeBox.add(type, BorderLayout.CENTER);
+        top.add(typeBox, BorderLayout.EAST);
 
         JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         startButton.setToolTipText("Read the doc and start at the first question");
@@ -66,9 +96,12 @@ public class QuizReader extends JFrame {
         answerButton.addActionListener(e -> answer());
         nextButton.setToolTipText("Go on to the next question (after the answer has been read)");
         nextButton.addActionListener(e -> next());
+        repeatButton.setToolTipText("Read this question again");
+        repeatButton.addActionListener(e -> repeat());
         controls.add(startButton);
         controls.add(answerButton);
         controls.add(nextButton);
+        controls.add(repeatButton);
         controls.add(new JLabel("   Voice:"));
         voice.setEditable(true);
         voice.setSelectedItem(prefs.get("voice", OllamaSpeech.DEFAULT_VOICES[0]));
@@ -101,7 +134,7 @@ public class QuizReader extends JFrame {
         add(north, BorderLayout.NORTH);
         add(scroll, BorderLayout.CENTER);
         add(south, BorderLayout.SOUTH);
-        setSize(720, 480);
+        setSize(800, 500);
         setLocationRelativeTo(null);
         updateButtons();
     }
@@ -119,6 +152,26 @@ public class QuizReader extends JFrame {
         String label = String.valueOf(speed.getSelectedItem());
         prefs.put("speed", label);
         speech.setRate(parseSpeed(label));
+    }
+
+    private String selectedType() {
+        Object t = type.getSelectedItem();
+        return t == null ? QuizSource.ALL : t.toString();
+    }
+
+    private static String describe(String t) {
+        return t.equals(QuizSource.ALL) ? "all questions" : t + " questions";
+    }
+
+    /** All, the NSB subjects, then any other types the loaded questions have; keeps the selection. */
+    private void showTypes(List<QuizDoc.Question> questions) {
+        Object selected = type.getSelectedItem();
+        java.util.Set<String> types = new java.util.LinkedHashSet<>();
+        types.add(QuizSource.ALL);
+        types.addAll(QuizSource.NSB_TYPES);
+        types.addAll(QuizSource.types(questions));
+        type.setModel(new DefaultComboBoxModel<>(types.toArray(new String[0])));
+        if (selected != null) type.setSelectedItem(selected);
     }
 
     private String currentVoice() {
@@ -139,7 +192,7 @@ public class QuizReader extends JFrame {
         status.setText("Reading the doc...");
         CompletableFuture.supplyAsync(() -> {
             try {
-                return QuizDoc.parse(QuizDoc.download(doc));
+                return QuizSource.load(doc);
             } catch (Exception e) {
                 throw new CompletionException(e);
             }
@@ -154,8 +207,18 @@ public class QuizReader extends JFrame {
         } else if (questions.isEmpty()) {
             status.setText("No questions found. Each answer should be on its own line starting with \"ANSWER:\".");
         } else {
-            session = new QuizSession(questions, new Screen(), speaker);
-            session.start();
+            showTypes(questions);
+            String t = selectedType();
+            List<QuizDoc.Question> chosen = QuizSource.filter(questions, t);
+            if (chosen.isEmpty()) {
+                java.util.Set<String> found = QuizSource.types(questions);
+                status.setText("No " + t + " questions here" + (found.isEmpty()
+                        ? " (this doc doesn't say what type its questions are; pick All)."
+                        : ". It has: " + String.join(", ", found) + "."));
+            } else {
+                session = new QuizSession(chosen, new Screen(), speaker);
+                session.start();
+            }
         }
         updateButtons();
     }
@@ -170,10 +233,62 @@ public class QuizReader extends JFrame {
         updateButtons();
     }
 
+    private void repeat() {
+        if (session != null) session.repeat();
+        updateButtons(); // the focus goes back to Answer or Next, so Space carries on as before
+    }
+
+    /** Updates which buttons are enabled, then moves the focus to the one for the next step. */
     private void updateButtons() {
-        startButton.setEnabled(!loading);
-        answerButton.setEnabled(session != null && session.canAnswer());
-        nextButton.setEnabled(session != null && session.canGoNext());
+        // Enable before disabling: a focused button that gets disabled hands the focus to the next
+        // step's button (see StepFocusPolicy), which has to be enabled by then.
+        boolean start = !loading;
+        boolean answer = session != null && session.canAnswer();
+        boolean next = session != null && session.canGoNext();
+        boolean repeat = session != null && session.canRepeat();
+        if (start) startButton.setEnabled(true);
+        if (answer) answerButton.setEnabled(true);
+        if (next) nextButton.setEnabled(true);
+        if (repeat) repeatButton.setEnabled(true);
+        if (!start) startButton.setEnabled(false);
+        if (!answer) answerButton.setEnabled(false);
+        if (!next) nextButton.setEnabled(false);
+        if (!repeat) repeatButton.setEnabled(false);
+
+        JButton step = stepButton();
+        if (step != null && isShowing() && !typing()) step.requestFocusInWindow();
+    }
+
+    /** The button Space should press next, or null while there is nothing to do but listen. */
+    private JButton stepButton() {
+        if (loading) return null;
+        if (session == null || session.phase() == QuizSession.Phase.FINISHED) return startButton;
+        if (session.canAnswer()) return answerButton;
+        if (session.canGoNext()) return nextButton;
+        return null; // the answer is being read
+    }
+
+    /** Whether the user is writing in the text pane or the voice box, where Space is a space. */
+    private boolean typing() {
+        Component owner = getMostRecentFocusOwner();
+        return owner == text || (owner != null && SwingUtilities.isDescendingFrom(owner, voice));
+    }
+
+    /**
+     * When the focused Start, Answer, Next or Repeat button is disabled, Swing passes the focus to the next
+     * component in the window, which could be the text pane or a combo box where Space means something
+     * else. This sends it to the button for the next step instead, or, while there is none (the answer
+     * is being read), keeps it on the disabled button so Space does nothing.
+     */
+    private final class StepFocusPolicy extends LayoutFocusTraversalPolicy {
+        @Override
+        public Component getComponentAfter(Container root, Component c) {
+            if ((c == startButton || c == answerButton || c == nextButton || c == repeatButton) && !c.isEnabled()) {
+                JButton step = stepButton();
+                return step != null && step.isEnabled() ? step : c;
+            }
+            return super.getComponentAfter(root, c);
+        }
     }
 
     private final class Screen implements QuizSession.Screen {

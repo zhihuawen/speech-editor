@@ -46,12 +46,25 @@ class QuizDocTest {
         List<QuizDoc.Question> questions = QuizDoc.parse(SAMPLE);
         assertEquals(3, questions.size());
         assertEquals(new QuizDoc.Question("TOSS-UP 2 · Short Answer",
-                "How many x-intercepts are there in the parabola with the equation: y = 7x² + 4x + 12?", "0"), questions.get(0));
+                "How many x-intercepts are there in the parabola with the equation: y = 7x² + 4x + 12?", "0", "Math"), questions.get(0));
         assertEquals("4", questions.get(1).answer());
         assertEquals("TOSS-UP 13 · Multiple Choice", questions.get(2).heading());
         assertEquals("Minuends and subtrahends are used in which of the following mathematical operations:\n"
                 + "W) addition\nX) subtraction\nY) multiplication\nZ) division", questions.get(2).body());
         assertEquals("X) SUBTRACTION", questions.get(2).answer());
+    }
+
+    @Test
+    void roundTitlesGiveTheCategory() {
+        List<QuizDoc.Question> questions = QuizDoc.parse(SAMPLE);
+        assertEquals("Math", questions.get(0).category());
+        assertEquals("", QuizDoc.parse("What is 2 + 2?\nANSWER: 4").get(0).category());
+    }
+
+    @Test
+    void recognizesGoogleDocLinks() {
+        assertTrue(QuizDoc.isGoogleDoc("https://docs.google.com/document/d/1ELyZ9nuHg-g2NeAmdptFtflPi4f-b8R6mwLz6goHlFk/edit"));
+        assertTrue(!QuizDoc.isGoogleDoc("https://science.osti.gov/-/media/wdts/nsb/pdf/MS-Sample-Questions/Sample-Set-6/Round8.pdf"));
     }
 
     @Test

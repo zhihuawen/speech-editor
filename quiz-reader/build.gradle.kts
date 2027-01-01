@@ -8,6 +8,7 @@ plugins {
 
 dependencies {
     implementation(project(":speech"))
+    implementation("org.apache.pdfbox:pdfbox:3.0.5") // reads the text of NSB question PDFs
 }
 
 application {

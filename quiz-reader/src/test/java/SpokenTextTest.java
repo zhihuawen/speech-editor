@@ -71,10 +71,44 @@ class SpokenTextTest {
     }
 
     @Test
-    void capitalsAreLoweredAndOptionsGetPauses() {
-        assertEquals("Answer: hypotenuse.", SpokenText.of("Answer: HYPOTENUSE"));
-        assertEquals("Answer: X, subtraction.", SpokenText.of("Answer: X) SUBTRACTION"));
-        assertEquals("Which is not true:\nW, an apple.\nX, a pear.", SpokenText.of("Which is NOT true:\nW) an apple\nX) a pear"));
-        assertEquals("Answer: 30 degrees.", SpokenText.of("Answer: 30º"));
+    void capitalsAreLoweredInLinesWrittenInCapitalsOnly() {
+        assertEquals("hypotenuse.", SpokenText.of("HYPOTENUSE"));
+        assertEquals("X, subtraction.", SpokenText.of("X) SUBTRACTION"));
+        assertEquals("water and a salt (accept: solvated ions).", SpokenText.of("WATER AND A SALT (ACCEPT: SOLVATED IONS)"));
+        assertEquals("What is the SI unit of energy?", SpokenText.of("What is the SI unit of energy?"));
+        assertEquals("Which is NOT true:\nW, an apple.\nX, a pear.", SpokenText.of("Which is NOT true:\nW) an apple\nX) a pear"));
+        assertEquals("30 degrees.", SpokenText.of("30º"));
+    }
+
+    @Test
+    void nsbBracketHints() {
+        assertEquals("What is the numerical value of 85 squared?", SpokenText.of("What is the numerical value of 85² [85 squared]?"));
+        assertEquals("Simplify one million to the power of one sixth.",
+                SpokenText.of("Simplify 1,000,000^(1/6) [one million to the power of one sixth]."));
+        assertEquals("Evaluate f of x equals negative x cubed plus 6 x plus 7 at x equals 6.",
+                SpokenText.of("Evaluate f(x) = -x³ + 6x + 7 [f of x equals negative x cubed plus 6 x plus 7] at x = 6."));
+        assertEquals("of y equals 5 plus the square root of the quantity x minus 2?",
+                SpokenText.of("of y = 5 + √\uD835\uDC65 − 2 [y equals 5 plus the square root of the quantity x minus 2]?"));
+    }
+
+    @Test
+    void pronunciationGuidesAreLeftOutAndSingleWordsReadInPlace() {
+        assertEquals("When an Arrhenius acid is added to a base, what are the products?",
+                SpokenText.of("When an Arrhenius [ahr-RAY-nee-oos] acid is added to a base, what are the products?"));
+        assertEquals("a different niche from the parent group.", SpokenText.of("a different niche [NICH] from the parent group."));
+        assertEquals("Given H2 plus Cl2 yields 2HCl plus heat.", SpokenText.of("Given H2 + Cl2 [yields] 2HCl + heat."));
+        assertEquals("Evaluate 10 plus [8 plus (2 minus 10)].", SpokenText.of("Evaluate 10 + [8 + (2 – 10)]"));
+    }
+
+    @Test
+    void aRootAfterANumber() {
+        assertEquals("What is negative 5 root 3 minus 3 root 3?", SpokenText.of("What is −5√3 − 3√3?"));
+    }
+
+    @Test
+    void mixedNumbers() {
+        assertEquals("Answer: 3 and 4 over 7.", SpokenText.of("Answer: 3 4/7"));
+        assertEquals("Express 50 over 14 as a mixed number.", SpokenText.of("Express 50/14 as a mixed number."));
+        assertEquals("Between 1,000 3 over 4.", SpokenText.of("Between 1,000 3/4"));
     }
 }
